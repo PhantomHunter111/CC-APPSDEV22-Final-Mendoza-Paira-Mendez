@@ -1,0 +1,217 @@
+@page "/ticket/{Id:int}"
+@inject ApiClient Api
+@inject SessionState Session
+@inject ToastService Toast
+@inject NavigationManager Nav
+<PageTitle>Ticket Details</PageTitle>
+
+@if (!Session.LoggedIn)
+{
+    <p>Please <a href="/login">log in</a> first.</p>
+}
+else if (loading)
+{
+    <div class="skeleton"></div>
+}
+else if (ticket == null)
+{
+    <a href="/">← Back</a>
+    <div class="error-banner">@(error ?? "Ticket not found, or you do not have access to it.")</div>
+}
+else
+{
+    <a href="/">← Back to tickets</a>
+    <h1>Ticket #@ticket.ticketId: @ticket.subject</h1>
+    <section class="panel">
+        <div class="meta">
+            <span class="pill @ticket.priority.ToLower()">@ticket.priority</span>
+            @ticket.departmentName · @ticket.status · Submitted by @ticket.customerName ·
+            @(ticket.assignedAgentName == null ? "Unassigned" : $"Assigned to {ticket.assignedAgentName}")
+        </div>
+        <p>@ticket.description</p>
+    </section>
+
+    @if (IsStaff)
+    {
+        <section class="panel">
+            <h2>Agent tools</h2>
+            <div class="row">
+                <select @bind="status">
+                    <option>Open</option>
+                    <option>In Progress</option>
+                    <option>Resolved</option>
+                    <option>Closed</option>
+                </select>
+                <button class="secondary" @onclick="ChangeStatus">Update status</button>
+                <select @bind="priority">
+                    <option>Low</option>
+                    <option>Medium</option>
+                    <option>High</option>
+                    <option>Urgent</option>
+                </select>
+                <button class="secondary" @onclick="ChangePriority">Update priority</button>
+            </div>
+
+            @if (Session.Role == "Admin")
+            {
+                <div class="row">
+                    <select @bind="selectedAgentId">
+                        <option value="0">Choose agent…</option>
+                        @foreach (var a in agents)
+                        {
+                            <option value="@a.userId">@a.fullName</option>
+                        }
+                    </select>
+                    <button class="secondary" @onclick="AssignAgent">Assign agent</button>
+                </div>
+            }
+
+            <h3>AI assistant</h3>
+            <button @onclick="Generate" disabled="@generating">@(generating ? "Generating…" : (aiDraft == null ? "Generate AI summary and draft" : "Regenerate AI draft"))</button>
+            @if (aiSummary != null)
+            {
+                <h3>AI summary (internal)</h3>
+                <div class="aisummary">@aiSummary</div>
+            }
+            @if (aiDraft != null)
+            {
+                <h3>AI draft reply (review and edit before sending)</h3>
+                <textarea rows="7" @bind="aiDraft"></textarea>
+                <button @onclick="SendDraft" disabled="@sending">Send reviewed draft</button>
+            }
+        </section>
+    }
+
+    <section class="panel">
+        <h2>Conversation</h2>
+        @if (messages.Count == 0)
+        {
+            <p class="meta">No messages yet.</p>
+        }
+        @foreach (var m in messages)
+        {
+            <div class="message">
+                <strong>@m.senderName</strong> @(m.isAIDraft ? "(AI-assisted reply)" : "")
+                <p>@m.messageContent</p>
+                <small>@m.dateSent.ToLocalTime()</small>
+            </div>
+        }
+        @if (ticket.status == "Closed")
+        {
+            <p class="meta">This ticket is closed. No new messages can be added.</p>
+        }
+        else
+        {
+            <label>Reply<textarea @bind="reply" rows="3"></textarea></label>
+            <button @onclick="Send" disabled="@sending">Send reply</button>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    TicketDto? ticket;
+    List<MessageDto> messages = new();
+    List<AgentDto> agents = new();
+    string status = "Open", priority = "Medium", reply = "";
+    string? aiDraft, aiSummary, error;
+    int selectedAgentId;
+    bool loading = true, generating, sending;
+
+    bool IsStaff => Session.Role is "Agent" or "Admin";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Session.LoggedIn) { Nav.NavigateTo("/login"); return; }
+        await LoadAll();
+    }
+
+    async Task LoadAll()
+    {
+        loading = true; error = null; ticket = null;
+        try
+        {
+            ticket = await Api.Ticket(Id);
+            if (ticket != null)
+            {
+                status = ticket.status;
+                priority = ticket.priority;
+                aiSummary = IsStaff ? ticket.aiSummary : null;
+                aiDraft = IsStaff ? ticket.aiDraftResponse : null;   // auto-triage draft waits here for the agent to review
+                selectedAgentId = ticket.assignedAgentId ?? 0;
+                messages = await Api.Messages(Id);
+                if (Session.Role == "Admin") agents = await Api.Agents();
+            }
+        }
+        catch (HttpRequestException) { error = "Cannot reach the API. Make sure SupportFlowApi is running."; }
+        catch (Exception) { error = "Failed to load the ticket. Try logging in again."; }
+        loading = false;
+    }
+
+    async Task Reload()
+    {
+        ticket = await Api.Ticket(Id);
+        messages = await Api.Messages(Id);
+    }
+
+    async Task Generate()
+    {
+        generating = true;
+        var (result, err) = await Api.Draft(Id);
+        generating = false;
+        if (result == null) { Toast.Error(err ?? "AI request failed."); return; }
+        aiSummary = result.summary;
+        aiDraft = result.draft;
+        Toast.Success("AI draft ready for your review.");
+    }
+
+    async Task ChangeStatus()
+    {
+        var err = await Api.UpdateStatus(Id, status);
+        if (err != null) { Toast.Error(err); return; }
+        Toast.Success($"Status set to {status}.");
+        await Reload();
+    }
+
+    async Task ChangePriority()
+    {
+        var err = await Api.UpdatePriority(Id, priority);
+        if (err != null) { Toast.Error(err); return; }
+        Toast.Success($"Priority set to {priority}.");
+        await Reload();
+    }
+
+    async Task AssignAgent()
+    {
+        if (selectedAgentId == 0) { Toast.Error("Choose an agent first."); return; }
+        var err = await Api.Assign(Id, selectedAgentId);
+        if (err != null) { Toast.Error(err); return; }
+        Toast.Success("Ticket assigned.");
+        await Reload();
+    }
+
+    async Task Send()
+    {
+        if (string.IsNullOrWhiteSpace(reply)) return;
+        sending = true;
+        var err = await Api.SendMessage(Id, reply);
+        sending = false;
+        if (err != null) { Toast.Error(err); return; }
+        reply = "";
+        Toast.Success("Reply sent.");
+        await Reload();
+    }
+
+    async Task SendDraft()
+    {
+        if (string.IsNullOrWhiteSpace(aiDraft)) return;
+        sending = true;
+        var err = await Api.SendMessage(Id, aiDraft, isAiDraft: true);
+        sending = false;
+        if (err != null) { Toast.Error(err); return; }
+        aiDraft = null;
+        Toast.Success("Reviewed draft sent to the customer.");
+        await Reload();
+    }
+}

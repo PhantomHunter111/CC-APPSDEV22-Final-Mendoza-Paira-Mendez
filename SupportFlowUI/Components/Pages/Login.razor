@@ -1,0 +1,31 @@
+@page "/login"
+@inject ApiClient Api
+@inject NavigationManager Nav
+@inject ToastService Toast
+<PageTitle>Login</PageTitle>
+<h1>Login</h1>
+<section class="panel form">
+    <label>Email<input @bind="email" type="email" /></label>
+    <label>Password<input @bind="password" type="password" /></label>
+    <button @onclick="Submit" disabled="@busy">@(busy ? "Signing in…" : "Login")</button>
+    @if (error != null) { <p class="error">@error</p> }
+</section>
+
+@code {
+    string email = "", password = "";
+    string? error;
+    bool busy;
+
+    async Task Submit()
+    {
+        error = null; busy = true;
+        try
+        {
+            var a = await Api.Login(email, password);
+            if (a == null) error = "Login failed. Check your credentials.";
+            else { Toast.Success($"Welcome back, {a.fullName}!"); Nav.NavigateTo("/"); }
+        }
+        catch (HttpRequestException) { error = "Cannot reach the API. Make sure SupportFlowApi is running."; }
+        busy = false;
+    }
+}

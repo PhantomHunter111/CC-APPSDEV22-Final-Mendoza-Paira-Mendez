@@ -1,0 +1,7 @@
+.env
+bin/
+obj/
+*.db
+*.db-shm
+*.db-wal
+.vs/

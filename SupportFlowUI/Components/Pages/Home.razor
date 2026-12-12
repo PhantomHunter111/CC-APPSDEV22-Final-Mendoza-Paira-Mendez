@@ -1,0 +1,241 @@
+@page "/"
+@inject ApiClient Api
+@inject SessionState Session
+@inject ToastService Toast
+@inject NavigationManager Nav
+<PageTitle>SupportFlow AI</PageTitle>
+<h1>Support Tickets</h1>
+
+@if (!Session.LoggedIn)
+{
+    <section class="panel">
+        <p>Please sign in to view or create tickets.</p>
+        <a class="btn" href="/login">Login</a> <a href="/register">Create customer account</a>
+    </section>
+}
+else
+{
+    <div class="toolbar">
+        <div>
+            <strong>@tickets.Count</strong> total ·
+            @tickets.Count(t => t.status == "Open") open ·
+            @tickets.Count(t => t.status == "In Progress") in progress ·
+            @tickets.Count(t => t.status == "Resolved" || t.status == "Closed") resolved/closed
+        </div>
+        <div>
+            <button @onclick="OpenCreate">+ New Ticket</button>
+            <button class="secondary" @onclick="Load" disabled="@loading">Refresh</button>
+        </div>
+    </div>
+
+    <div class="filters">
+        <input class="search" placeholder="Search subject, description or customer…" @bind="search" @bind:event="oninput" />
+        <select @bind="statusFilter">
+            <option value="All">All statuses</option>
+            <option>Open</option>
+            <option>In Progress</option>
+            <option>Resolved</option>
+            <option>Closed</option>
+        </select>
+        <select @bind="priorityFilter">
+            <option value="All">All priorities</option>
+            <option>Low</option>
+            <option>Medium</option>
+            <option>High</option>
+            <option>Urgent</option>
+        </select>
+        <span class="segmented">
+            <button class="@(cardView ? "active" : "secondary")" @onclick="() => cardView = true">Card Grid</button>
+            <button class="@(!cardView ? "active" : "secondary")" @onclick="() => cardView = false">Table</button>
+        </span>
+    </div>
+
+    @if (error != null)
+    {
+        <div class="error-banner">
+            <span>@error</span>
+            <button class="secondary small" @onclick="Load">Retry</button>
+        </div>
+    }
+
+    @if (loading)
+    {
+        <div class="cards">
+            @for (var i = 0; i < 6; i++)
+            {
+                <div class="skeleton"></div>
+            }
+        </div>
+    }
+    else if (error == null && Filtered.Count == 0)
+    {
+        <div class="panel">@(tickets.Count == 0 ? "No tickets yet. Create your first ticket." : "No tickets match your filters.")</div>
+    }
+    else if (cardView)
+    {
+        <div class="cards">
+            @foreach (var t in Filtered)
+            {
+                <article class="ticket">
+                    <div class="tickethead">
+                        <strong>#@t.ticketId · @t.subject</strong>
+                        <span class="pill @t.priority.ToLower()">@t.priority</span>
+                    </div>
+                    <p>@t.description</p>
+                    <div class="meta">@t.departmentName · @t.status · @t.customerName · @t.dateCreated.ToLocalTime().ToString("g")</div>
+                    <TicketActions Ticket="t" CanEdit="CanEdit(t)" CanDelete="@IsAdmin" OnEdit="OpenEdit" OnDelete="AskDelete" />
+                </article>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="tablewrap">
+            <table class="grid">
+                <thead>
+                    <tr><th>ID</th><th>Ticket</th><th>Customer</th><th>Department</th><th>Priority</th><th>Status</th><th>Created</th><th>Actions</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var t in Filtered)
+                    {
+                        <tr>
+                            <td>#@t.ticketId</td>
+                            <td><strong>@t.subject</strong></td>
+                            <td>@t.customerName</td>
+                            <td>@t.departmentName</td>
+                            <td><span class="pill @t.priority.ToLower()">@t.priority</span></td>
+                            <td>@t.status</td>
+                            <td>@t.dateCreated.ToLocalTime().ToString("g")</td>
+                            <td><TicketActions Ticket="t" CanEdit="CanEdit(t)" CanDelete="@IsAdmin" OnEdit="OpenEdit" OnDelete="AskDelete" /></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    @if (showForm)
+    {
+        <div class="modal">
+            <section class="panel">
+                <h2>@(editingId == null ? "Create ticket" : $"Edit ticket #{editingId}")</h2>
+                <EditForm Model="form" OnValidSubmit="SaveTicket">
+                    <DataAnnotationsValidator />
+                    <label>Subject
+                        <InputText @bind-Value="form.Subject" />
+                        <ValidationMessage For="() => form.Subject" />
+                    </label>
+                    <label>Description
+                        <InputTextArea @bind-Value="form.Description" rows="5" />
+                        <ValidationMessage For="() => form.Description" />
+                    </label>
+                    @if (editingId == null)
+                    {
+                        <label>Department
+                            <InputSelect @bind-Value="form.DepartmentId">
+                                <option value="0">Let AI decide (recommended)</option>
+                                @foreach (var d in departments)
+                                {
+                                    <option value="@d.departmentId">@d.departmentName</option>
+                                }
+                            </InputSelect>
+                        </label>
+                    }
+                    <div class="actions">
+                        <button type="submit" disabled="@saving">@(saving ? (editingId == null ? "AI is analysing your ticket…" : "Saving…") : "Save ticket")</button>
+                        <button type="button" class="secondary" disabled="@saving" @onclick="CloseForm">Cancel</button>
+                    </div>
+                </EditForm>
+            </section>
+        </div>
+    }
+
+    <ConfirmModal Show="deleting != null" Busy="deleteBusy" Title="Delete ticket?"
+                  Message="@DeleteMessage"
+                  ConfirmText="Delete" OnConfirm="ConfirmDelete" OnCancel="() => deleting = null" />
+}
+
+@code {
+    List<TicketDto> tickets = new();
+    List<DepartmentDto> departments = new();
+    bool loading, saving, deleteBusy, showForm, cardView = true;
+    string? error;
+    string search = "", statusFilter = "All", priorityFilter = "All";
+    int? editingId;
+    TicketForm form = new();
+    TicketDto? deleting;
+    string DeleteMessage => deleting == null ? "" : $"Ticket #{deleting.ticketId} ({deleting.subject}) and its conversation will be permanently deleted.";
+
+    List<TicketDto> Filtered => tickets.Where(t =>
+        (statusFilter == "All" || t.status == statusFilter) &&
+        (priorityFilter == "All" || t.priority == priorityFilter) &&
+        (string.IsNullOrWhiteSpace(search)
+            || t.subject.Contains(search, StringComparison.OrdinalIgnoreCase)
+            || t.description.Contains(search, StringComparison.OrdinalIgnoreCase)
+            || t.customerName.Contains(search, StringComparison.OrdinalIgnoreCase))).ToList();
+
+    bool IsAdmin => Session.Role == "Admin";
+
+    bool CanEdit(TicketDto t) => Session.Role is "Agent" or "Admin" || (t.customerId == Session.UserId && t.status == "Open");
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.LoggedIn) { Nav.NavigateTo("/login"); return; }
+        await Load();
+    }
+
+    async Task Load()
+    {
+        loading = true; error = null;
+        try { tickets = await Api.Tickets(); }
+        catch (HttpRequestException) { error = "Cannot reach the API. Make sure SupportFlowApi is running."; }
+        catch (Exception) { error = "Could not load tickets. Your session may have expired; try logging in again."; }
+        loading = false;
+    }
+
+    async Task OpenCreate()
+    {
+        try { departments = await Api.Departments(); }
+        catch (Exception) { Toast.Error("Could not load departments."); return; }
+        editingId = null;
+        form = new TicketForm();
+        showForm = true;
+    }
+
+    void OpenEdit(TicketDto t)
+    {
+        editingId = t.ticketId;
+        form = new TicketForm { Subject = t.subject, Description = t.description, DepartmentId = t.departmentId };
+        showForm = true;
+    }
+
+    void CloseForm() => showForm = false;
+
+    async Task SaveTicket()
+    {
+        saving = true;
+        var wasCreate = editingId == null;
+        var err = wasCreate
+            ? await Api.CreateTicket(form.Subject, form.Description, form.DepartmentId)
+            : await Api.UpdateTicket(editingId!.Value, form.Subject, form.Description);
+        saving = false;
+        if (err != null) { Toast.Error(err); return; }
+        showForm = false;
+        Toast.Success(wasCreate ? "Ticket submitted and triaged." : "Ticket updated.");
+        await Load();
+    }
+
+    void AskDelete(TicketDto t) => deleting = t;
+
+    async Task ConfirmDelete()
+    {
+        if (deleting == null) return;
+        deleteBusy = true;
+        var err = await Api.DeleteTicket(deleting.ticketId);
+        deleteBusy = false;
+        if (err != null) { Toast.Error(err); return; }
+        Toast.Success($"Ticket #{deleting.ticketId} deleted.");
+        deleting = null;
+        await Load();
+    }
+}

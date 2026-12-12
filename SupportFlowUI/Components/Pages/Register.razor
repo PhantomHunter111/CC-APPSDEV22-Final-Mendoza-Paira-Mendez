@@ -1,0 +1,37 @@
+@page "/register"
+@inject ApiClient Api
+@inject NavigationManager Nav
+@inject ToastService Toast
+<PageTitle>Register</PageTitle>
+<h1>Customer Registration</h1>
+<section class="panel form">
+    <label>Full name<input @bind="name" /></label>
+    <label>Email<input @bind="email" type="email" /></label>
+    <label>Password (at least 8 characters)<input @bind="password" type="password" /></label>
+    <button @onclick="Submit" disabled="@busy">@(busy ? "Creating…" : "Create account")</button>
+    @if (error != null) { <p class="error">@error</p> }
+</section>
+
+@code {
+    string name = "", email = "", password = "";
+    string? error;
+    bool busy;
+
+    async Task Submit()
+    {
+        error = null;
+        if (name.Trim().Length < 2 || password.Length < 8)
+        {
+            error = "Please enter a name and a password with at least 8 characters.";
+            return;
+        }
+        busy = true;
+        error = await Api.Register(name, email, password);
+        busy = false;
+        if (error == null)
+        {
+            Toast.Success("Account created. Welcome!");
+            Nav.NavigateTo("/");
+        }
+    }
+}

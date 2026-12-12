@@ -1,0 +1,149 @@
+@page "/admin"
+@inject ApiClient Api
+@inject SessionState Session
+@inject ToastService Toast
+@inject NavigationManager Nav
+<PageTitle>Admin</PageTitle>
+<h1>Directory &amp; Role Controls</h1>
+
+@if (!Session.LoggedIn)
+{
+    <p>Please <a href="/login">log in</a> first.</p>
+}
+else if (Session.Role != "Admin")
+{
+    <div class="error-banner">Only administrators can open this page.</div>
+}
+else
+{
+    @if (error != null)
+    {
+        <div class="error-banner"><span>@error</span> <button class="secondary small" @onclick="Load">Retry</button></div>
+    }
+
+    <section class="panel">
+        <h2>Users (@users.Count)</h2>
+        @if (loading)
+        {
+            <div class="skeleton"></div>
+        }
+        else
+        {
+            <div class="tablewrap">
+                <table class="grid">
+                    <thead><tr><th>ID</th><th>User</th><th>Role</th><th>Joined</th></tr></thead>
+                    <tbody>
+                        @foreach (var u in users)
+                        {
+                            <tr>
+                                <td>#@u.userId</td>
+                                <td><strong>@u.fullName</strong><div class="meta">@u.email</div></td>
+                                <td>
+                                    @if (u.userId == Session.UserId)
+                                    {
+                                        <span>@u.role (you)</span>
+                                    }
+                                    else
+                                    {
+                                        <select value="@u.role" @onchange="e => ChangeRole(u, e.Value?.ToString())">
+                                            <option>Customer</option>
+                                            <option>Agent</option>
+                                            <option>Admin</option>
+                                        </select>
+                                    }
+                                </td>
+                                <td>@u.dateCreated.ToLocalTime().ToString("MMM d, yyyy")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <section class="panel">
+        <h2>Create support agent</h2>
+        <EditForm Model="agentForm" OnValidSubmit="CreateAgent">
+            <DataAnnotationsValidator />
+            <label>Full name <InputText @bind-Value="agentForm.FullName" /><ValidationMessage For="() => agentForm.FullName" /></label>
+            <label>Email <InputText @bind-Value="agentForm.Email" /><ValidationMessage For="() => agentForm.Email" /></label>
+            <label>Password <InputText type="password" @bind-Value="agentForm.Password" /><ValidationMessage For="() => agentForm.Password" /></label>
+            <button type="submit" disabled="@busy">Create agent</button>
+        </EditForm>
+    </section>
+
+    <section class="panel">
+        <h2>Departments</h2>
+        <ul>
+            @foreach (var d in departments)
+            {
+                <li><strong>@d.departmentName</strong> <span class="meta">@d.description</span></li>
+            }
+        </ul>
+        <EditForm Model="deptForm" OnValidSubmit="AddDepartment">
+            <DataAnnotationsValidator />
+            <label>Name <InputText @bind-Value="deptForm.DepartmentName" /><ValidationMessage For="() => deptForm.DepartmentName" /></label>
+            <label>Description <InputText @bind-Value="deptForm.Description" /></label>
+            <button type="submit" disabled="@busy">Add department</button>
+        </EditForm>
+    </section>
+}
+
+@code {
+    List<AdminUserDto> users = new();
+    List<DepartmentDto> departments = new();
+    AgentForm agentForm = new();
+    DepartmentForm deptForm = new();
+    bool loading, busy;
+    string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.LoggedIn) { Nav.NavigateTo("/login"); return; }
+        if (Session.Role == "Admin") await Load();
+    }
+
+    async Task Load()
+    {
+        loading = true; error = null;
+        try
+        {
+            users = await Api.AdminUsers();
+            departments = await Api.Departments();
+        }
+        catch (HttpRequestException) { error = "Cannot reach the API. Make sure SupportFlowApi is running."; }
+        catch (Exception) { error = "Could not load admin data."; }
+        loading = false;
+    }
+
+    async Task ChangeRole(AdminUserDto u, string? role)
+    {
+        if (string.IsNullOrEmpty(role) || role == u.role) return;
+        var err = await Api.SetRole(u.userId, role);
+        if (err != null) { Toast.Error(err); await Load(); return; }
+        Toast.Success($"{u.fullName} is now {role}.");
+        await Load();
+    }
+
+    async Task CreateAgent()
+    {
+        busy = true;
+        var err = await Api.CreateAgent(agentForm.FullName, agentForm.Email, agentForm.Password);
+        busy = false;
+        if (err != null) { Toast.Error(err); return; }
+        Toast.Success($"Agent {agentForm.FullName} created.");
+        agentForm = new AgentForm();
+        await Load();
+    }
+
+    async Task AddDepartment()
+    {
+        busy = true;
+        var err = await Api.AddDepartment(deptForm.DepartmentName, deptForm.Description);
+        busy = false;
+        if (err != null) { Toast.Error(err); return; }
+        Toast.Success($"Department {deptForm.DepartmentName} added.");
+        deptForm = new DepartmentForm();
+        await Load();
+    }
+}

@@ -1,0 +1,19 @@
+<span class="actions-inline">
+    <a class="btn small" href="/ticket/@Ticket.ticketId">Open</a>
+    @if (CanEdit)
+    {
+        <button class="secondary small" @onclick="() => OnEdit.InvokeAsync(Ticket)">Edit</button>
+    }
+    @if (CanDelete)
+    {
+        <button class="danger small" @onclick="() => OnDelete.InvokeAsync(Ticket)">Delete</button>
+    }
+</span>
+
+@code {
+    [Parameter, EditorRequired] public TicketDto Ticket { get; set; } = default!;
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public bool CanDelete { get; set; }
+    [Parameter] public EventCallback<TicketDto> OnEdit { get; set; }
+    [Parameter] public EventCallback<TicketDto> OnDelete { get; set; }
+}
