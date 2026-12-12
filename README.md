@@ -25,6 +25,3 @@ Open http://localhost:5001. Swagger is at http://localhost:5000/swagger.
 
 - Costumer: Test1@test.com
 - Password: 12345678
-
-- Final Exam Checking 
-- Mendoza-Mendez-Paira
